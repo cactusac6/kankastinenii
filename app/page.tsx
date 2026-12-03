@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef, type CSSProperties } from "react";
-import Image, { getImageProps } from "next/image";
+import { useState, useEffect, useRef, useCallback } from "react";
+import Image from "next/image";
 import { resetConsent, setConsent, useConsent } from "@/lib/cookieConsent";
 import { faqs, YEAR_FOUNDED } from "@/lib/faqs";
 
@@ -9,174 +9,72 @@ const NAV = [["#", "Domů"], ["#sluzby", "Služby"], ["#o-nas", "O nás"], ["#ko
 
 const FATHER_YEARS = new Date().getFullYear() - YEAR_FOUNDED;
 
-// Časová osa žaluzie: [čas s, stažení 0–1, náklon lamel ve stupních]
-const BLIND_KF: [number, number, number][] = [
-  [0, 0, 40], [1.8, 0, 8], [2.6, 0, 8], [5, 0, 70], [5.8, 0, 70],
-  [10.3, 1, 70], [11.5, 1, 70], [16, 0, 70], [16.8, 0, 70], [18.8, 0, 40],
-];
-const BLIND_CYCLE = 18.8;
-function blindPose(t: number): [number, number] {
-  for (let i = 1; i < BLIND_KF.length; i++) {
-    const a = BLIND_KF[i - 1], b = BLIND_KF[i];
-    if (t <= b[0]) {
-      const k = (t - a[0]) / (b[0] - a[0]);
-      const e = k * k * (3 - 2 * k);
-      return [a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e];
-    }
-  }
-  return [0, 40];
-}
-
-function Mosquito() {
-  return (
-    <svg viewBox="0 0 32 20" aria-hidden><g className="w"><ellipse cx="13" cy="6" rx="6.5" ry="2.1" transform="rotate(-28 13 6)"/></g><g className="w w2"><ellipse cx="16" cy="6.5" rx="6" ry="1.9" transform="rotate(-8 16 6.5)"/></g><path d="M10.5 10.5 7 18M14 11 13 19M17.5 10.5 21 18" fill="none" stroke="#1c1c1c" strokeWidth=".7" strokeLinecap="round"/><ellipse cx="14" cy="10" rx="7" ry="1.9" fill="#1c1c1c"/><circle cx="22" cy="9.6" r="2" fill="#1c1c1c"/><path d="M23.6 10.2 29 12.6" fill="none" stroke="#1c1c1c" strokeWidth=".7" strokeLinecap="round"/></svg>
-  );
-}
-
-function HeroPhoto() {
-  const common = { alt: "", fill: true, priority: true, sizes: "100vw" } as const;
-  const { props: { srcSet: desktop } } = getImageProps({ ...common, src: "/hero/hero-desktop.jpg" });
-  const { props: { srcSet: mobile, ...rest } } = getImageProps({ ...common, src: "/hero/hero-mobile.jpg" });
-  return (
-    <picture>
-      <source media="(min-width: 768px)" srcSet={desktop} />
-      <source media="(max-width: 767px)" srcSet={mobile} />
-      {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text */}
-      <img {...rest} fetchPriority="high" className="absolute inset-0 w-full h-full object-cover object-top md:object-center" />
-    </picture>
-  );
+function AnimatedNumber({ value, suffix = "" }: { value: number; suffix?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [display, setDisplay] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        io.unobserve(el);
+        const duration = 1200;
+        const start = performance.now();
+        const tick = (now: number) => {
+          const p = Math.min(1, (now - start) / duration);
+          const eased = 1 - Math.pow(1 - p, 4);
+          setDisplay(Math.round(eased * value));
+          if (p < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    }, { threshold: 0.4 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [value]);
+  return <span ref={ref}>{display}{suffix}</span>;
 }
 
 function Blinds3D() {
-  const frameRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(true);
-  const [mode, setMode] = useState<"zaluzie" | "roleta" | "sit">("zaluzie");
-  const [touched, setTouched] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const zRef = useRef<HTMLDivElement>(null);
-  const tl = useRef(0);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = zRef.current;
-    if (!el) return;
-    const apply = (time: number) => {
-      const [r, t] = blindPose(time);
-      el.style.setProperty("--r", r.toFixed(4));
-      el.style.setProperty("--t", t.toFixed(2));
+    const el = ref.current;
+    if (!el || !matchMedia("(hover:hover) and (pointer:fine)").matches || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0, tx = 0, ty = 0, x = 0, y = 0, visible = true;
+    const loop = () => {
+      x += (tx - x) * 0.07; y += (ty - y) * 0.07;
+      el.style.setProperty("--ry", (x * 16).toFixed(2) + "deg");
+      el.style.setProperty("--rx", (-y * 11).toFixed(2) + "deg");
+      raf = visible ? requestAnimationFrame(loop) : 0;
     };
-    apply(tl.current);
-    if (!playing || mode !== "zaluzie" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let raf = 0, last = performance.now(), visible = true;
-    const io = new IntersectionObserver(([en]) => { visible = en.isIntersecting; });
+    const move = (e: PointerEvent) => { tx = e.clientX / window.innerWidth * 2 - 1; ty = e.clientY / window.innerHeight * 2 - 1; };
+    const io = new IntersectionObserver(([en]) => {
+      visible = en.isIntersecting;
+      if (visible && !raf) raf = requestAnimationFrame(loop);
+    });
     io.observe(el);
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      if (visible) { tl.current = (tl.current + dt) % BLIND_CYCLE; apply(tl.current); }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); io.disconnect(); };
-  }, [playing, mode]);
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([en]) => setInView(en.isIntersecting));
-    io.observe(el);
-    return () => io.disconnect();
+    window.addEventListener("pointermove", move, { passive: true });
+    raf = requestAnimationFrame(loop);
+    return () => { cancelAnimationFrame(raf); io.disconnect(); window.removeEventListener("pointermove", move); };
   }, []);
-  const pick = (m: "zaluzie" | "roleta" | "sit") => {
-    setTouched(true);
-    setPlaying(true);
-    if (m === mode) return;
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      frameRef.current?.animate(
-        [{ transform: "rotateY(0deg)" }, { transform: "rotateY(88deg)", offset: 0.5 }, { transform: "rotateY(0deg)" }],
-        { duration: 700, easing: "ease-in-out" }
-      );
-    }
-    setMode(m);
-  };
   return (
-    <div role="group" aria-label="Ukázka stínění: žaluzie, rolety, sítě" style={{ animation: "fadeIn .5s ease both" }} className="hidden lg:flex shrink-0 items-center justify-center relative py-10 lg:w-[400px] xl:w-[440px]">
-      <div ref={rootRef} className="blinds3d" data-mode={mode} data-touched={touched ? "1" : "0"} data-playing={playing && inView ? "1" : "0"}>
-        <div aria-hidden className="b3-glow" />
+    <div aria-hidden className="hidden lg:flex self-stretch items-center justify-center relative py-10">
+      <div ref={ref} className="blinds3d">
+        <div className="b3-glow" />
         <div className="b3-rig">
-          <div ref={frameRef} className="b3-frame">
-            <div aria-hidden className="b3-view">
-              <svg viewBox="0 0 300 410" preserveAspectRatio="xMidYMid slice" aria-hidden>
-              <defs>
-              <linearGradient id="b3sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4f93d2"/><stop offset=".42" stopColor="#8fc0e8"/><stop offset=".7" stopColor="#f4e3c0"/></linearGradient>
-              <radialGradient id="b3sun" cx="225" cy="92" r="135" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#fffbe6" stopOpacity=".95"/><stop offset=".25" stopColor="#fff0b8" stopOpacity=".55"/><stop offset="1" stopColor="#ffd98a" stopOpacity="0"/></radialGradient>
-              <linearGradient id="b3fld" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#9bb552"/><stop offset="1" stopColor="#58792f"/></linearGradient>
-              <filter id="b3blur" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="1.6"/></filter>
-              </defs>
-              <rect width="300" height="410" fill="url(#b3sky)"/>
-              <rect width="300" height="410" fill="url(#b3sun)"/>
-              <circle cx="225" cy="92" r="16" fill="#fffdf0"/>
-              <g className="b3-cl" filter="url(#b3blur)" fill="#fff" opacity=".92">
-              <ellipse cx="70" cy="72" rx="34" ry="9"/><ellipse cx="88" cy="64" rx="22" ry="10"/><ellipse cx="55" cy="66" rx="18" ry="8"/>
-              <ellipse cx="170" cy="142" rx="30" ry="7"/><ellipse cx="184" cy="136" rx="18" ry="8"/>
-              <ellipse cx="262" cy="40" rx="26" ry="6"/><ellipse cx="248" cy="35" rx="14" ry="6"/>
-              </g>
-              <path d="M0 232 L30 205 L58 224 L96 190 L140 222 L178 200 L220 228 L262 196 L300 222 V300 H0Z" fill="#9db6cc" opacity=".75"/>
-              <path d="M0 252 C40 226 82 236 124 248 C168 260 206 222 254 238 C276 246 290 248 300 246 V410 H0Z" fill="#86a98a"/>
-              <path d="M0 276 C54 252 112 268 162 274 C214 280 258 256 300 266 V410 H0Z" fill="#6f9a56"/>
-              <g>
-              <rect x="38" y="264" width="30" height="19" fill="#f6f0e4"/><path d="M34 265 L53 249 L72 265Z" fill="#c4533a"/><rect x="45" y="271" width="5" height="6" fill="#7a8da0"/><rect x="56" y="271" width="5" height="6" fill="#7a8da0"/>
-              <rect x="86" y="270" width="24" height="15" fill="#efe6d2"/><path d="M83 271 L98 259 L113 271Z" fill="#b8472f"/><rect x="92" y="275" width="4" height="5" fill="#7a8da0"/>
-              <rect x="136" y="264" width="30" height="19" fill="#f1eadb"/><path d="M134 265 L151 254 L168 265Z" fill="#9a5a45"/>
-              <rect x="166" y="238" width="11" height="45" fill="#efe6d2"/><path d="M164 238 L171.5 214 L179 238Z" fill="#7f4f3d"/><rect x="169" y="246" width="5" height="8" rx="2.5" fill="#6f7f90"/>
-              <rect x="204" y="268" width="28" height="17" fill="#f6f0e4"/><path d="M200 269 L218 255 L236 269Z" fill="#c4533a"/><rect x="209" y="274" width="5" height="6" fill="#7a8da0"/><rect x="221" y="274" width="5" height="6" fill="#7a8da0"/>
-              <rect x="252" y="272" width="22" height="14" fill="#efe6d2"/><path d="M249 273 L263 262 L277 273Z" fill="#b8472f"/>
-              </g>
-              <g fill="#3d6a35"><circle cx="24" cy="284" r="9"/><circle cx="118" cy="286" r="8"/><circle cx="192" cy="286" r="10"/><circle cx="240" cy="290" r="8"/><circle cx="286" cy="284" r="9"/><circle cx="76" cy="288" r="7"/></g>
-              <g fill="#5d8c46" opacity=".8"><circle cx="21" cy="281" r="5"/><circle cx="115" cy="283" r="4.5"/><circle cx="189" cy="283" r="5.5"/><circle cx="237" cy="287" r="4.5"/><circle cx="283" cy="281" r="5"/></g>
-              <path d="M0 302 C60 290 120 298 180 294 C230 291 270 298 300 294 V410 H0Z" fill="url(#b3fld)"/>
-              <path d="M0 322 C70 311 150 318 300 309 V320 C150 329 70 322 0 333Z" fill="#b2c96c" opacity=".45"/>
-              <path d="M0 346 C80 334 170 342 300 330 V342 C170 354 80 346 0 358Z" fill="#b2c96c" opacity=".35"/>
-              <path d="M118 410 C132 372 152 340 170 306 L178 306 C170 346 164 376 204 410Z" fill="#dccca3"/>
-              <ellipse cx="12" cy="408" rx="42" ry="30" fill="#3a6030"/><ellipse cx="292" cy="412" rx="48" ry="34" fill="#335a29"/>
-              </svg>
+          <div className="b3-frame">
+            <div className="b3-view" />
+            <div className="b3-slats">
+              {Array.from({ length: 18 }).map((_, i) => <i key={i} style={{ animationDelay: `${i * -0.2}s` }} />)}
             </div>
-            <div ref={zRef} aria-hidden className="b3-layer b3-l-z">
-              <div className="b3-wb">
-                {Array.from({ length: 18 }).map((_, i) => <i key={i} style={{ "--i": i } as CSSProperties} />)}
-                <b className="b3-str b3-s1" />
-                <b className="b3-str b3-s2" />
-                <div className="b3-brail" />
-              </div>
-              <div className="b3-rail" />
-              <div className="b3-cord"><span /></div>
-            </div>
-            <div aria-hidden className="b3-layer b3-l-r">
-              <div className="b3-clip"><div className="b3-fabric"><i className="b3-hem" /></div></div>
-              <div className="b3-tube" />
-            </div>
-            <div aria-hidden className="b3-layer b3-l-s">
-              <div className="b3-mqbox">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <span key={n} className={`b3-mq b3-m${n}`}><Mosquito /></span>
-                ))}
-              </div>
-              <div className="b3-guide b3-gl" />
-              <div className="b3-guide b3-gr" />
-              <div className="b3-clip"><div className="b3-fabric b3-mesh"><i className="b3-hem" /></div></div>
-              <div className="b3-tube" />
-            </div>
+            <div className="b3-rail" />
+            <div className="b3-cord"><span /></div>
           </div>
-          <button type="button" aria-pressed={mode === "zaluzie"} onClick={() => pick("zaluzie")} className="b3-chip b3-c1">Žaluzie</button>
-          <button type="button" aria-pressed={mode === "roleta"} onClick={() => pick("roleta")} className="b3-chip b3-c2">Rolety</button>
-          <button type="button" aria-pressed={mode === "sit"} onClick={() => pick("sit")} className="b3-chip b3-c3">Sítě</button>
+          <span className="b3-chip b3-c1">Žaluzie</span>
+          <span className="b3-chip b3-c2">Rolety</span>
+          <span className="b3-chip b3-c3">Sítě</span>
         </div>
-        <button type="button" data-on={playing ? "1" : undefined} onClick={() => { setTouched(true); setPlaying((v) => !v); }} className="b3-hint">
-          {playing ? (
-            <svg aria-hidden viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
-          ) : (
-            <svg aria-hidden viewBox="0 0 24 24" fill="currentColor"><path d="M4 2l16 9.5-7.2 2.2L9.5 21z" /></svg>
-          )}
-          {playing ? "Klikněte pro zastavení animace" : "Klikněte pro animaci"}
-        </button>
       </div>
     </div>
   );
@@ -189,18 +87,12 @@ export default function Home() {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [form, setForm] = useState({ name: "", phone: "", email: "", message: "" });
   const [status, setStatus] = useState<"idle" | "sending" | "ok" | "error">("idle");
+  const [progress, setProgress] = useState(0);
   const [showTop, setShowTop] = useState(false);
-  const [isLg, setIsLg] = useState(false);
-  useEffect(() => {
-    const mq = matchMedia("(min-width: 1024px)");
-    const on = () => setIsLg(mq.matches);
-    on();
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const mapsAllowed = useConsent() === "all";
+  const heroImgRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -225,10 +117,7 @@ export default function Home() {
   const onChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setForm({ ...form, [e.target.name]: e.target.value });
 
-  const openModal = (service?: unknown) => {
-    if (typeof service === "string") {
-      setForm((f) => (f.message.trim() ? f : { ...f, message: `Mám zájem o: ${service}. ` }));
-    }
+  const openModal = () => {
     setErrorMsg("");
     setStatus("idle");
     setOpen(true);
@@ -243,7 +132,7 @@ export default function Home() {
       return;
     }
     if (!form.phone.trim() && !form.email.trim()) {
-      setErrorMsg("Vyplňte alespoň telefon nebo e-mail, ať se vám můžeme ozvat.");
+      setErrorMsg("Vyplňte alespoň telefon nebo e-mail, ať se vám mohu ozvat.");
       setStatus("error");
       return;
     }
@@ -255,21 +144,21 @@ export default function Home() {
 
     setStatus("sending");
     try {
-      const res = await fetch("https://forms.build-offer.cz/api/contact", {
+      const res = await fetch("/api/kontakt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, _site: "kankastineni", _subject: "Nová poptávka z webu Kaňka stínění" }),
+        body: JSON.stringify(form),
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
         setStatus("ok");
         setForm({ name: "", phone: "", email: "", message: "" });
       } else {
-        setErrorMsg("Nepodařilo se odeslat. Zkuste to prosím znovu, nebo nám rovnou zavolejte na 776 385 776.");
+        setErrorMsg("Nepodařilo se odeslat. Zkuste to prosím znovu, nebo mi rovnou zavolejte na 776 385 776.");
         setStatus("error");
       }
     } catch {
-      setErrorMsg("Nepodařilo se odeslat — zkontrolujte připojení a zkuste to znovu, nebo nám zavolejte na 776 385 776.");
+      setErrorMsg("Nepodařilo se odeslat — zkontrolujte připojení a zkuste to znovu, nebo mi zavolejte na 776 385 776.");
       setStatus("error");
     }
   }
@@ -301,13 +190,41 @@ export default function Home() {
   }, [open]);
 
   useEffect(() => {
+    const els = document.querySelectorAll("[data-reveal]");
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("reveal-in"); io.unobserve(e.target); }
+      }),
+      { threshold: 0.08, rootMargin: "0px 0px -40px 0px" }
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
     const onScroll = () => {
       setScrolled(window.scrollY > 20);
       setShowTop(window.scrollY > 800);
+      const h = document.documentElement;
+      const max = h.scrollHeight - h.clientHeight;
+      setProgress(max > 0 ? (window.scrollY / max) * 100 : 0);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const onHeroMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const el = heroImgRef.current;
+    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const r = el.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    el.style.transform = `scale(1.04) translate(${-px * 14}px, ${-py * 14}px)`;
+  }, []);
+  const onHeroLeave = useCallback(() => {
+    const el = heroImgRef.current;
+    if (el) el.style.transform = "";
   }, []);
 
   useEffect(() => {
@@ -322,21 +239,18 @@ export default function Home() {
   }, [lightbox]);
 
   const services = [
-    ["https://images.pexels.com/photos/9270061/pexels-photo-9270061.jpeg?auto=compress&cs=tinysrgb&w=1200", "Vertikální žaluzie", "Velká okna, prosklené stěny, kanceláře."],
-    ["https://images.pexels.com/photos/15021456/pexels-photo-15021456.jpeg?auto=compress&cs=tinysrgb&w=1200", "Horizontální žaluzie", "Hliníkové i dřevěné, na míru a v libovolné barvě."],
-    ["https://images.pexels.com/photos/28606784/pexels-photo-28606784.jpeg?auto=compress&cs=tinysrgb&w=1200", "Venkovní žaluzie, elektrické", "Elektricky ovládané. Zastíní okno zvenku, dřív než slunce projde sklem."],
-    ["https://images.pexels.com/photos/16153504/pexels-photo-16153504.jpeg?auto=compress&cs=tinysrgb&w=1200", "Rolety den a noc", "Přes den světlo, večer tma."],
-    ["https://images.pexels.com/photos/17756267/pexels-photo-17756267.jpeg?auto=compress&cs=tinysrgb&w=1200", "Sítě proti hmyzu", "Rámové do okna, rolovací do dveří."],
-    ["https://images.pexels.com/photos/12394619/pexels-photo-12394619.jpeg?auto=compress&cs=tinysrgb&w=1200", "Opravy", "Zasekla se roleta, praskla šňůrka, nejde markýza? Většinou to jde spravit a nové nekupujete."],
+    { img: "https://images.pexels.com/photos/9270061/pexels-photo-9270061.jpeg?auto=compress&cs=tinysrgb&w=800", t: "Vertikální žaluzie", s: "Velká okna, kanceláře, prosklené stěny." },
+    { img: "https://images.pexels.com/photos/15021456/pexels-photo-15021456.jpeg?auto=compress&cs=tinysrgb&w=800", t: "Horizontální žaluzie", s: "Hliník nebo dřevo, v jakékoli barvě." },
+    { img: "https://images.pexels.com/photos/16153504/pexels-photo-16153504.jpeg?auto=compress&cs=tinysrgb&w=800", t: "Rolety den a noc", s: "Přes den světlo, večer tma a soukromí." },
+    { img: "https://images.pexels.com/photos/17756267/pexels-photo-17756267.jpeg?auto=compress&cs=tinysrgb&w=800", t: "Sítě proti hmyzu", s: "Rámové i rolovací. Větrá se, komáři ne." },
+    { img: "https://images.pexels.com/photos/12394619/pexels-photo-12394619.jpeg?auto=compress&cs=tinysrgb&w=800", t: "Servis a opravy", s: "Nefunguje žaluzie, roleta nebo markýza? Opravím i to, co jiní vyhodí." },
   ];
 
-  const steps: [string, string, string, string?][] = [
-    ["Ozvete se", "Zavolejte nebo napište, jaká máte okna. Ozveme se ještě ten den.", "M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"],
-    ["Přijedeme zaměřit", "Rozměry bereme na místě a rovnou poradíme, co se k vašim oknům hodí.", "M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0zM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2", "Zdarma"],
-    ["Pošleme cenu", "Konkrétní částka podle zaměření. Bez závazku, rozmyslíte si to v klidu.", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"],
-    ["Objednáme materiál", "Až když cenu odsouhlasíte. Zálohu platíte jen na materiál.", "M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8", "Záloha"],
-    ["Namontujeme", "Přijedeme my dva. Obvykle to zabere jedno odpoledne.", "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"],
-    ["Doplatíte", "Zbytek až po hotové montáži, když je všechno v pořádku.", "M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3", "Doplatek"],
+  const steps = [
+    { n: "01", t: "Napíšete nebo zavoláte", s: "Řeknete mi, jaká máte okna a co potřebujete." },
+    { n: "02", t: "Přijedu změřit", s: "Rozměry beru přímo na místě, žádné odhady." },
+    { n: "03", t: "Dostanete cenu", s: "Konkrétní částka, bez skrytých poplatků a bez závazku." },
+    { n: "04", t: "Namontujeme", s: "Přijedeme s otcem s materiálem. Po sobě uklidíme." },
   ];
 
   const realizace = [
@@ -346,30 +260,25 @@ export default function Home() {
   ];
 
   const regions = [
-    ["Středočeský kraj", "Mladá Boleslav, Kosmonosy, Bakov nad Jizerou, Benátky nad Jizerou, Mnichovo Hradiště, Dobrovice, Bělá pod Bezdězem, Nymburk, Lysá nad Labem, Brandýs nad Labem, Mělník, Luštěnice"],
-    ["Liberecký kraj", "Turnov, Český Dub, Semily, Železný Brod, Liberec, Jilemnice"],
-    ["Královéhradecký kraj", "Jičín, Sobotka, Kopidlno, Hořice, Nová Paka"],
+    { kraj: "Středočeský kraj", mesta: ["Mladá Boleslav", "Kosmonosy", "Bakov nad Jizerou", "Benátky nad Jizerou", "Mnichovo Hradiště", "Dobrovice", "Bělá pod Bezdězem", "Nymburk", "Lysá nad Labem", "Brandýs nad Labem", "Mělník", "Luštěnice"] },
+    { kraj: "Liberecký kraj", mesta: ["Turnov", "Český Dub", "Semily", "Železný Brod", "Liberec", "Jilemnice"] },
+    { kraj: "Královéhradecký kraj", mesta: ["Jičín", "Sobotka", "Kopidlno", "Hořice", "Nová Paka"] },
   ];
 
   return (
     <main className="bg-[#faf8f5] text-stone-900 overflow-x-hidden">
 
+      {/* ── SCROLL PROGRESS ── */}
+      <div className="fixed top-0 left-0 right-0 z-[60] h-[3px] bg-transparent pointer-events-none">
+        <div className="h-full bg-amber-600 transition-[width] duration-150 ease-out" style={{ width: `${progress}%` }} />
+      </div>
+
       {/* ── NAVBAR ── */}
       <header className={`fixed top-0 left-0 right-0 z-50 bg-white transition-all duration-300 ${scrolled ? "shadow-[0_1px_12px_rgba(0,0,0,0.07)] border-b border-stone-200" : "border-b border-transparent"}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 flex items-center justify-between h-[58px] md:h-[68px]">
-          <a href="#" className="flex items-center gap-2.5 group">
-            <Image
-              src="/logo/kanka-stineni-mark.png"
-              alt="Kaňka stínění"
-              width={48}
-              height={46}
-              className="h-9 md:h-11 w-auto"
-              priority
-            />
-            <span className="flex flex-col leading-none">
-              <span className="text-[17px] md:text-xl font-bold tracking-tight group-hover:text-amber-700 transition-colors">Kaňka stínění</span>
-              <span className="text-[10px] md:text-[11px] text-stone-500 mt-0.5">Mladá Boleslav a okolí</span>
-            </span>
+          <a href="#" className="flex flex-col leading-none group">
+            <span className="text-[17px] md:text-xl font-bold tracking-tight group-hover:text-amber-700 transition-colors">Kaňka žaluzie</span>
+            <span className="text-[10px] md:text-[11px] text-stone-400 mt-0.5">Mladá Boleslav a okolí</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-7 lg:gap-9 text-[14px] lg:text-[15px] text-stone-500">
@@ -385,7 +294,7 @@ export default function Home() {
 
           {/* mobile */}
           <div className="flex md:hidden items-center gap-3">
-            <a href="tel:+420776385776" className="flex items-center gap-1.5 text-amber-700 font-bold text-sm">
+            <a href="tel:+420776385776" className="flex items-center gap-1.5 text-amber-600 font-bold text-sm">
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/></svg>
               776 385 776
             </a>
@@ -399,75 +308,87 @@ export default function Home() {
       </header>
 
       {/* ── HERO ── */}
-      <section className="relative pt-[58px] md:pt-[68px] overflow-hidden">
-        {/* background photo */}
-        <div aria-hidden className="absolute inset-0">
-          <HeroPhoto />
-          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/90 via-stone-950/75 to-stone-950/40 md:from-stone-950/92 md:via-stone-950/70 md:to-stone-950/20" />
-          <div className="absolute inset-0 bg-gradient-to-t from-stone-950/70 via-transparent to-transparent md:hidden" />
-        </div>
-
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 md:px-8 min-h-[calc(100svh-58px)] md:min-h-[calc(100svh-68px)] flex items-center justify-between gap-10">
-          <div className="py-16 sm:py-20 md:py-24 max-w-xl" style={{ animation: "heroIn .7s cubic-bezier(.16,1,.3,1) both" }}>
-            <h1 className="font-serif text-[44px] sm:text-[60px] md:text-[72px] xl:text-[84px] font-semibold leading-[0.95] tracking-tight text-white">
-              Žaluzie<br />Mladá<br /><span className="text-amber-500">Boleslav</span>
+      <section className="relative pt-[58px] md:pt-[68px] bg-[#f0ebe0] overflow-hidden">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-[0.07]"
+          style={{
+            backgroundImage: "repeating-linear-gradient(0deg, #78350f 0px, #78350f 3px, transparent 3px, transparent 26px)",
+          }}
+        />
+        <div aria-hidden className="pointer-events-none absolute -top-24 -left-32 w-[420px] h-[420px] rounded-full bg-amber-300/25 blur-[100px]" />
+        <div aria-hidden className="pointer-events-none absolute top-1/3 -right-24 w-[360px] h-[360px] rounded-full bg-amber-200/30 blur-[90px]" />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 md:px-8 grid grid-cols-1 lg:grid-cols-[1fr_480px] xl:grid-cols-[1fr_560px] gap-0 items-center min-h-[calc(100svh-58px)] md:min-h-[calc(100svh-68px)]">
+          <div className="py-12 sm:py-16 md:py-20 lg:py-24 lg:pr-14" style={{ animation: "heroIn .7s cubic-bezier(.16,1,.3,1) both" }}>
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-4 sm:mb-5">
+              Žaluzie · Rolety · Sítě
+            </p>
+            <h1 className="text-[40px] sm:text-[56px] md:text-[68px] xl:text-[78px] font-black leading-[0.93] tracking-tight text-stone-900">
+              Žaluzie<br />Mladá<br /><span className="text-amber-600">Boleslav</span>
             </h1>
-            <p className="mt-5 md:mt-6 text-stone-200 text-base sm:text-lg md:text-xl leading-relaxed max-w-md">
-              Žaluzie, rolety a sítě proti hmyzu na míru, od roku {YEAR_FOUNDED}. Přijedeme zaměřit zdarma,
-              pošleme konkrétní cenu a doplácíte až po montáži.
+            <p className="mt-5 md:mt-6 text-stone-600 text-base sm:text-lg md:text-xl leading-relaxed max-w-md">
+              Jmenuji se Jan Kaňka. Žaluzie dělám od roku 2018, naučil mě to otec, který je
+              v oboru už {FATHER_YEARS} let. Jezdíme spolu dodnes.
             </p>
             <div className="mt-7 md:mt-8 flex flex-col sm:flex-row gap-3">
               <button
                 onClick={openModal}
                 className="btn-primary"
               >
-                Zjistit cenu zdarma
+                Nezávazná poptávka
               </button>
-              <a href="#sluzby" className="inline-flex items-center justify-center border border-white/40 hover:bg-white/10 active:scale-95 transition-all text-white font-semibold px-6 py-3.5 rounded-lg whitespace-nowrap">
-                Naše služby
+              <a href="#sluzby" className="btn-secondary">
+                Mé služby
               </a>
             </div>
-            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-stone-300">
-              <div className="flex items-center gap-3">
-                <span className="font-serif text-[34px] leading-none font-semibold text-amber-500">1000+</span>
-                <span className="leading-tight">spokojených<br />zákazníků</span>
-              </div>
-              <span aria-hidden className="hidden sm:block h-9 w-px bg-white/20" />
-              <ul className="flex flex-col gap-1">
-                {["Zaměření zdarma a bez závazku", "Doplácíte až po montáži", "Ozveme se ještě ten den"].map((x) => (
-                  <li key={x} className="flex items-center gap-2">
-                    <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                    {x}
-                  </li>
-                ))}
-              </ul>
+            <div className="mt-8 md:mt-10 pt-7 md:pt-8 border-t border-stone-300/70 grid grid-cols-3 gap-4 sm:gap-6">
+              {[[`${FATHER_YEARS} let`, "praxe mého otce"], ["Rolux", "a Proklima, naši dodavatelé"], ["Zdarma", "zaměření"]].map(([val, label]) => (
+                <div key={label}>
+                  <p className="text-xl sm:text-2xl md:text-3xl font-black text-stone-900">{val}</p>
+                  <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 leading-snug">{label}</p>
+                </div>
+              ))}
             </div>
           </div>
-          {isLg && <Blinds3D />}
+
+          {/* hero 3D — desktop */}
+          <Blinds3D />
+
+          {/* hero image — mobile strip */}
+          <div className="lg:hidden h-48 sm:h-60 overflow-hidden relative" style={{ animation: "heroIn .7s cubic-bezier(.16,1,.3,1) .1s both" }}>
+            <Image
+              src="https://images.pexels.com/photos/36197104/pexels-photo-36197104.jpeg?auto=compress&cs=tinysrgb&w=900"
+              alt="Žaluzie na okně"
+              fill
+              priority
+              fetchPriority="high"
+              sizes="100vw"
+              className="object-cover object-center"
+            />
+          </div>
         </div>
       </section>
 
       {/* ── DODAVATELÉ ── */}
       <section className="relative bg-stone-900 text-white overflow-hidden" aria-labelledby="dodavatele-title">
-        <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/3 w-[520px] h-[520px] rounded-full bg-amber-500/15 blur-[120px]" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.06]" style={{ backgroundImage: "repeating-linear-gradient(0deg, #fff 0px, #fff 1px, transparent 1px, transparent 28px)" }} />
+        <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/3 w-[520px] h-[520px] rounded-full bg-amber-500/20 blur-[120px]" />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-14 sm:py-16 md:py-24 grid grid-cols-1 lg:grid-cols-[1fr_1.15fr] gap-10 lg:gap-16 items-center">
-          <div>
-            <h2 id="dodavatele-title" className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">
+          <div data-reveal>
+            <p className="text-amber-500 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Naši dodavatelé</p>
+            <h2 id="dodavatele-title" className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">
               Stínění od<br />Rolux a Proklima
             </h2>
-            <p className="mt-4 text-stone-300 text-base md:text-lg max-w-md leading-relaxed">
-              Žaluzie, rolety a komponenty bereme od dodavatelů Rolux a Proklima. Zaměříme, objednáme a namontujeme.
+            <p className="mt-4 text-stone-400 text-sm sm:text-base md:text-lg max-w-md leading-relaxed">
+              Žaluzie, rolety a komponenty beru od dodavatelů Rolux a Proklima. Zaměřím, objednám, namontuji.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
-            {([
-              ["Rolux", "/dodavatele/rolux.png", 640, 341, "w-[170px] md:w-[200px]"],
-              ["Proklima", "/dodavatele/proklima.png", 560, 108, "w-[230px] md:w-[270px]"],
-            ] as const).map(([n, src, w, h, cls]) => (
-              <div key={n} data-tilt className="tilt-card rounded-2xl border border-white/10 bg-white/[0.04] p-6 md:p-7 flex flex-col gap-5">
-                <span className="text-amber-500 text-sm font-medium">Dodavatel stínící techniky a komponentů</span>
-                <div className="rounded-xl bg-white h-[120px] md:h-[150px] flex items-center justify-center px-5">
-                  <Image src={src} alt={`Logo ${n}`} width={w} height={h} quality={90} className={`${cls} h-auto`} />
+            {[["Rolux", "Dodavatel stínící techniky"], ["Proklima", "Dodavatel stínící techniky"]].map(([n, l], idx) => (
+              <div key={n} data-reveal style={{ transitionDelay: `${idx * 90}ms` }}>
+                <div data-tilt className="tilt-card rounded-2xl border border-white/10 bg-white/[0.04] p-7 md:p-9 min-h-[170px] md:min-h-[210px] flex flex-col justify-between">
+                  <span className="text-amber-500 text-[11px] font-semibold uppercase tracking-widest">{l}</span>
+                  <span className="text-4xl md:text-5xl font-black tracking-tight">{n}</span>
                 </div>
               </div>
             ))}
@@ -476,102 +397,74 @@ export default function Home() {
       </section>
 
       {/* ── SERVICES ── */}
-      <div id="sluzby" className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28 scroll-mt-16 md:scroll-mt-20 grid lg:grid-cols-[1fr_1.6fr] gap-8 lg:gap-20">
-        <div>
-          <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">
-            Co děláme
+      <div id="sluzby" className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28 scroll-mt-16 md:scroll-mt-20">
+        <div className="mb-10 md:mb-14" data-reveal>
+          <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Co dělám</p>
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">
+            Žaluzie, rolety,<br className="sm:hidden" /> sítě a servis
           </h2>
-          <p className="mt-4 text-stone-600 text-base md:text-lg max-w-sm leading-relaxed">
-            Montáž a servis stínicí techniky v bytech, domech, kancelářích i ve starých budovách.
+          <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-2xl leading-relaxed">
+            Montuji a opravuji žaluzie, rolety, markýzy, plisé, japonské stěny, sítě proti hmyzu
+            i garážová vrata. Co jde opravit, radši opravím, než abyste kupovali nové.
           </p>
         </div>
-        <div>
-          <ul className="border-t border-stone-300">
-            {services.map(([img, t, d]) => (
-              <li key={t} className="grid grid-cols-[7rem_1fr] sm:grid-cols-[11rem_1fr] gap-4 sm:gap-6 py-4 border-b border-stone-300 items-center">
-                <div className="relative aspect-[4/3] rounded-md overflow-hidden bg-stone-200">
-                  <Image src={img} alt={t} fill sizes="(min-width: 640px) 176px, 112px" className="object-cover" />
-                </div>
-                <div>
-                  <h3 className="font-serif text-lg md:text-xl font-semibold text-stone-900">{t}</h3>
-                  <p className="mt-1 text-stone-600 text-[15px] md:text-base leading-relaxed">{d}</p>
-                  <button type="button" onClick={() => openModal(t)} className="mt-2 inline-flex items-center gap-1 text-[15px] font-semibold text-amber-700 hover:text-amber-800 underline decoration-amber-700/30 underline-offset-4 hover:decoration-amber-800">
-                    {t === "Opravy" ? "Chci opravu" : "Chci cenu"} <span aria-hidden>→</span>
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-5 text-stone-600 text-[15px] md:text-base">
-            Dále montujeme plisé, japonské stěny, markýzy a garážová vrata.
-          </p>
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4 lg:gap-5">
+          {services.map((c, idx) => (
+            <div
+              key={idx}
+              data-reveal
+              style={{ transitionDelay: `${idx * 55}ms` }}
+              className="group relative rounded-xl overflow-hidden border border-stone-200 last:col-span-2 lg:last:col-span-1 hover:border-amber-300 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_8px_30px_rgba(0,0,0,0.1)] bg-white cursor-default"
+            >
+              <div className="aspect-[3/4] overflow-hidden bg-stone-100 relative">
+                <Image
+                  src={c.img}
+                  alt={c.t}
+                  fill
+                  sizes="(min-width: 1024px) 20vw, 50vw"
+                  className="object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+              </div>
+              <div className="p-3 sm:p-4">
+                <h3 className="font-bold text-[13px] sm:text-sm md:text-base text-stone-900 leading-snug">{c.t}</h3>
+                <p className="text-stone-500 text-[11px] sm:text-xs md:text-sm leading-relaxed mt-1 hidden sm:block">{c.s}</p>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
       {/* ── JAK TO FUNGUJE ── */}
-      <section aria-labelledby="postup-title" className="relative bg-stone-900 text-white overflow-hidden">
-        <div aria-hidden className="absolute inset-0 opacity-[.035] bg-[repeating-linear-gradient(90deg,#fff_0_1px,transparent_1px_28px)]" />
-        <div aria-hidden className="absolute -top-40 right-[-10%] w-[620px] h-[620px] rounded-full bg-amber-500/15 blur-[120px]" />
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28">
-          <div className="grid lg:grid-cols-[1.1fr_1fr] gap-10 lg:gap-20 items-end">
-            <div>
-              <p className="text-amber-500 text-sm font-semibold tracking-wide uppercase">Od telefonu po hotovou montáž</p>
-              <h2 id="postup-title" className="mt-3 font-serif text-4xl sm:text-5xl md:text-6xl font-semibold leading-[1.02] tracking-tight">Jak to probíhá</h2>
-              <p className="mt-5 text-stone-300 text-base md:text-lg leading-relaxed max-w-lg">
-                Celou částku nikdo dopředu nechce. Platíte postupně a tak, abyste nic neriskovali.
-              </p>
-            </div>
-            <dl className="rounded-2xl border border-white/10 bg-white/[.04] backdrop-blur-sm divide-y divide-white/10">
-              {[
-                ["Zaměření a cenová nabídka", "0 Kč", "text-amber-400"],
-                ["Záloha", "jen na materiál", "text-white"],
-                ["Doplatek", "až po montáži", "text-white"],
-              ].map(([k, v, c]) => (
-                <div key={k} className="flex items-baseline justify-between gap-6 px-6 py-4">
-                  <dt className="text-stone-400 text-[15px]">{k}</dt>
-                  <dd className={`font-serif text-xl md:text-2xl font-semibold ${c}`}>{v}</dd>
-                </div>
-              ))}
-            </dl>
+      <div className="bg-[#f0ebe0] border-y border-stone-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-14 sm:py-16 md:py-24">
+          <div className="mb-10 md:mb-16" data-reveal>
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Jak to funguje</p>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">Od zprávy<br />k hotové montáži</h2>
           </div>
-
-          <ol className="relative mt-14 md:mt-20 grid gap-8 lg:gap-6 lg:grid-cols-6">
-            <span aria-hidden className="hidden lg:block absolute top-7 left-[8%] right-[8%] h-px bg-gradient-to-r from-amber-500/0 via-amber-500/60 to-amber-500/0" />
-            <span aria-hidden className="lg:hidden absolute left-7 top-2 bottom-2 w-px bg-amber-500/30" />
-            {steps.map(([t, d, icon, tag], idx) => (
-              <li key={t} className="group relative grid grid-cols-[3.5rem_1fr] gap-4 lg:block">
-                <div className="relative z-10 w-14 h-14 rounded-full bg-stone-900 border border-amber-500/50 grid place-items-center text-amber-400 transition-all duration-300 group-hover:bg-amber-500 group-hover:text-stone-900 group-hover:border-amber-500 group-hover:-translate-y-1">
-                  <svg aria-hidden viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg>
-                </div>
-                <div className="lg:mt-6">
-                  <div className="flex items-center gap-2 h-6">
-                    <span className="font-serif text-amber-500 text-sm">{String(idx + 1).padStart(2, "0")}</span>
-                    {tag && <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30">{tag}</span>}
-                  </div>
-                  <h3 className="mt-1.5 font-semibold text-lg text-white">{t}</h3>
-                  <p className="mt-1.5 text-stone-400 text-[15px] leading-relaxed">{d}</p>
-                </div>
-              </li>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-10">
+            {steps.map((step, idx) => (
+              <div key={idx} data-reveal style={{ transitionDelay: `${idx * 80}ms` }} className="relative">
+                {idx < steps.length - 1 && (
+                  <div className="hidden md:block absolute top-7 left-[60%] right-0 h-px bg-stone-300/60" />
+                )}
+                <p className="text-[52px] sm:text-[60px] font-black leading-none text-stone-400 select-none mb-3 md:mb-4">{step.n}</p>
+                <h3 className="text-sm sm:text-base md:text-lg font-bold text-stone-900 mb-1.5">{step.t}</h3>
+                <p className="text-stone-500 text-[13px] sm:text-sm md:text-[15px] leading-relaxed">{step.s}</p>
+              </div>
             ))}
-          </ol>
-
-          <div className="mt-14 md:mt-16 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 border-t border-white/10 pt-8">
-            <button type="button" onClick={openModal} className="btn-primary">Začít krokem 1</button>
-            <a href="tel:+420776385776" className="text-stone-300 hover:text-white transition-colors text-[15px]">
-              nebo rovnou zavolejte <span className="font-semibold text-white">776 385 776</span>
-            </a>
           </div>
         </div>
-      </section>
+      </div>
 
       {/* ── REALIZACE ── */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28">
-        <div className="mb-10 md:mb-14">
-          <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">
-            Vysoká okna, starý dům
+        <div className="mb-10 md:mb-14" data-reveal>
+          <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Ukázka práce</p>
+          <h2 className="text-2xl sm:text-4xl md:text-5xl font-black leading-tight">
+            Historická okna —<br className="hidden sm:block" /> přes 3 metry výšky
           </h2>
-          <p className="mt-4 text-stone-600 text-base md:text-lg max-w-xl leading-relaxed">
-            Poslední větší zakázka: historická okna přes tři metry. Roletu jsme montovali ze žebříku.
+          <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-xl leading-relaxed">
+            Starší budova, vysoká okna, montáž ze žebříku.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5">
@@ -580,17 +473,21 @@ export default function Home() {
               key={idx}
               type="button"
               onClick={() => setLightbox(idx)}
-             
-              className="group text-left rounded-xl overflow-hidden border border-stone-200 hover:border-stone-300 transition-all duration-300 cursor-zoom-in"
+              data-reveal
+              style={{ transitionDelay: `${idx * 80}ms` }}
+              className="group text-left rounded-xl overflow-hidden border border-stone-200 hover:border-stone-300 transition-all duration-300 hover:shadow-md cursor-zoom-in"
             >
-              <div className="h-[260px] sm:h-[300px] md:h-[360px] overflow-hidden bg-stone-100 relative">
+              <div className="h-[220px] sm:h-[300px] md:h-[360px] overflow-hidden bg-stone-100 relative">
                 <Image
                   src={r.img}
                   alt={r.t}
                   fill
                   sizes="(min-width: 640px) 33vw, 100vw"
-                  className="object-cover"
+                  className="object-cover transition-transform duration-500 group-hover:scale-105"
                 />
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors duration-300 flex items-center justify-center">
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity duration-300 w-10 h-10 rounded-full bg-white/90 flex items-center justify-center text-stone-700 text-lg">⤢</span>
+                </div>
               </div>
               <div className="p-4 md:p-5 bg-white">
                 <h3 className="font-bold text-sm md:text-base mb-1">{r.t}</h3>
@@ -603,12 +500,13 @@ export default function Home() {
 
       {/* ── REALIZACE: výměna žaluzie ── */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pb-16 sm:pb-20 md:pb-28">
-        <div className="mb-10 md:mb-14">
-          <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">
-            Výměna celé žaluzie, rodinný dům
+        <div className="mb-10 md:mb-14" data-reveal>
+          <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Ukázka práce</p>
+          <h2 className="text-2xl sm:text-4xl md:text-5xl font-black leading-tight">
+            Výměna celé žaluzie —<br className="hidden sm:block" /> rodinný dům
           </h2>
-          <p className="mt-4 text-stone-600 text-base md:text-lg max-w-xl leading-relaxed">
-            Přetržené šňůry, stará žaluzie dosloužila. Vyměnili jsme ji celou, včetně nylonové struny a kolíku.
+          <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-xl leading-relaxed">
+            Přetržené šňůry, stará žaluzie dosloužila. Vyměnil jsem ji celou, včetně nylonové struny a kolíku.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
@@ -616,8 +514,8 @@ export default function Home() {
             { img: "/realizace/zaluzie-1.jpg", t: "Původní stav", s: "Stará žaluzie s přetrženými šňůrami." },
             { img: "/realizace/zaluzie-2.jpg", t: "Okno po demontáži", s: "Stará žaluzie je pryč, okno připravené na novou." },
             { img: "/realizace/zaluzie-3.jpg", t: "Příprava na montáž", s: "Nové šňůry a kování na parapetu." },
-          ].map((r) => (
-            <div key={r.img} className="rounded-xl overflow-hidden border border-stone-200 bg-white">
+          ].map((r, idx) => (
+            <div key={r.img} data-reveal style={{ transitionDelay: `${idx * 80}ms` }} className="rounded-xl overflow-hidden border border-stone-200 bg-white">
               <div className="h-[260px] sm:h-[320px] md:h-[380px] overflow-hidden bg-stone-100 relative">
                 <Image src={r.img} alt={r.t} fill sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw" className="object-cover" />
               </div>
@@ -627,7 +525,7 @@ export default function Home() {
               </div>
             </div>
           ))}
-          <div className="rounded-xl overflow-hidden border border-stone-200 bg-white">
+          <div data-reveal style={{ transitionDelay: "240ms" }} className="rounded-xl overflow-hidden border border-stone-200 bg-white">
             <div className="h-[260px] sm:h-[320px] md:h-[380px] overflow-hidden bg-stone-900 relative">
               <video
                 src="/realizace/zaluzie-struna.mp4"
@@ -645,34 +543,69 @@ export default function Home() {
             </div>
           </div>
         </div>
-        <div className="mt-8 md:mt-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-5 py-5 md:px-7">
-          <p className="text-stone-800 text-base md:text-lg">
-            <span className="font-semibold">Máte taky přetrženou šňůru nebo zaseklou žaluzii?</span>{" "}
-            <span className="text-stone-600">Většinou to jde spravit a nové nekupujete.</span>
-          </p>
-          <button type="button" onClick={() => openModal("Opravy")} className="btn-primary shrink-0">Chci opravu</button>
+      </div>
+
+      {/* ── REALIZACE: rolety den a noc ── */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pb-16 sm:pb-20 md:pb-28">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-center">
+          <div data-reveal>
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Ukázka práce</p>
+            <h2 className="text-2xl sm:text-4xl md:text-5xl font-black leading-tight">
+              Rolety den a noc —<br className="hidden sm:block" /> rodinný dům
+            </h2>
+            <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-xl leading-relaxed">
+              Změřit, namontovat, seřídit. Od holého okna po hotovou roletu, která v průběhu dne reguluje světlo i soukromí.
+            </p>
+          </div>
+          <div data-reveal style={{ transitionDelay: "120ms" }} className="mx-auto w-full max-w-[320px] sm:max-w-[360px] rounded-xl overflow-hidden border border-stone-200 bg-stone-900 shadow-sm">
+            <video
+              src="/realizace/rolety-den-a-noc.mp4"
+              poster="/realizace/rolety-den-a-noc.jpg"
+              controls
+              playsInline
+              preload="none"
+              aria-label="Montáž rolet den a noc v rodinném domě"
+              className="w-full aspect-[9/16] object-cover"
+            />
+          </div>
         </div>
       </div>
 
       {/* ── O NÁS ── */}
       <div id="o-nas" className="bg-[#f0ebe0] border-y border-stone-200 scroll-mt-16 md:scroll-mt-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-14 sm:py-16 md:py-24 grid grid-cols-1 lg:grid-cols-2 gap-8 md:gap-16 items-center">
-          <div className="order-2 lg:order-1">
-            <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight mb-5 md:mb-6">
-              Jsme tu pro vás od roku {YEAR_FOUNDED}
+          <div data-reveal className="order-2 lg:order-1">
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Kdo jsem</p>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight mb-5 md:mb-6">
+              Jan Kaňka<br />z Kosmonos
             </h2>
-            <p className="text-stone-800 text-base md:text-lg leading-relaxed mb-4">
-              Firmu založil můj táta v roce {YEAR_FOUNDED}. Já jsem se přidal v roce 2018 a dnes jezdíme na zakázky spolu.
+            <p className="text-stone-700 text-sm sm:text-base md:text-lg leading-relaxed mb-4">
+              Žaluziím se věnuji od roku 2018. Naučil mě to otec, který je v oboru už {FATHER_YEARS} let
+              a se kterým na zakázky jezdím dodnes.
             </p>
-            <p className="text-stone-600 text-base md:text-lg leading-relaxed">
-              Žádní brigádníci ani subdodavatelé, přijedeme my dva. Když jde stará roleta spravit,
-              raději ji spravíme, než abychom vám prodávali novou.
+            <p className="text-stone-500 text-sm sm:text-base md:text-lg leading-relaxed mb-8 md:mb-10">
+              Montujeme v bytech, domech, kancelářích i ve starých budovách. Žádní brigádníci
+              ani subdodavatelé — přijedeme my dva.
             </p>
+            <div className="grid grid-cols-3 gap-4 sm:gap-6 border-t border-stone-300/70 pt-7 md:pt-8">
+              <div>
+                <p className="text-2xl sm:text-3xl font-black"><AnimatedNumber value={FATHER_YEARS} suffix=" let" /></p>
+                <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 leading-snug">praxe mého otce</p>
+              </div>
+              <div>
+                <p className="text-2xl sm:text-3xl font-black">Osobně</p>
+                <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 leading-snug">přijedeme my dva</p>
+              </div>
+              <div>
+                <p className="text-2xl sm:text-3xl font-black">od 2018</p>
+                <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5 leading-snug">dělám žaluzie já</p>
+              </div>
+            </div>
           </div>
-          <div className="order-1 lg:order-2 rounded-xl overflow-hidden h-[240px] sm:h-[340px] md:h-[460px] bg-stone-200 relative">
+          <div data-reveal className="order-1 lg:order-2 rounded-xl overflow-hidden h-[240px] sm:h-[340px] md:h-[460px] bg-stone-200 relative">
             <Image
-              src="/realizace/montaz.jpeg"
-              alt="Jan Kaňka při montáži rolety na vysoké okno"
+              src="https://images.pexels.com/photos/9773821/pexels-photo-9773821.jpeg?auto=compress&cs=tinysrgb&w=1000"
+              alt="Montáž žaluzií"
               fill
               sizes="(min-width: 1024px) 50vw, 100vw"
               className="object-cover"
@@ -682,37 +615,50 @@ export default function Home() {
       </div>
 
       {/* ── PŮSOBNOST ── */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28 grid lg:grid-cols-[1fr_1.6fr] gap-8 lg:gap-20">
-        <div>
-          <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">Kam jezdíme</h2>
-          <p className="mt-4 text-stone-600 text-base md:text-lg max-w-sm leading-relaxed">
-            Bydlíme v Kosmonosech a jezdíme po Mladé Boleslavi a okolí.
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28">
+        <div className="mb-10 md:mb-14" data-reveal>
+          <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Kde jezdím</p>
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">
+            Mladá Boleslav<br />a okolí
+          </h2>
+          <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-xl leading-relaxed">
+            Bydlím v Kosmonosech. Napište, odkud jste, a hned vám řeknu, jestli k vám přijedeme.
           </p>
         </div>
-        <div className="space-y-6">
-          {regions.map(([kraj, mesta]) => (
-            <div key={kraj}>
-              <h3 className="font-semibold text-stone-900 mb-1">{kraj}</h3>
-              <p className="text-stone-600 text-[15px] md:text-base leading-relaxed">{mesta}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5">
+          {regions.map((r, idx) => (
+            <div key={idx} data-reveal style={{ transitionDelay: `${idx * 70}ms` }} className="rounded-xl border border-stone-200 bg-white p-5 md:p-6 hover:border-amber-200 transition-colors duration-200">
+              <h3 className="font-bold text-sm md:text-base text-stone-900 mb-4 flex items-center gap-2">
+                <span className="text-amber-600 text-base">📍</span> {r.kraj}
+              </h3>
+              <ul className="space-y-1.5 md:space-y-2">
+                {r.mesta.map((m) => (
+                  <li key={m} className="flex items-center gap-2 text-stone-600 text-[13px] md:text-[15px]">
+                    <span className="w-1 h-1 rounded-full bg-amber-500 shrink-0" />
+                    {m}
+                  </li>
+                ))}
+              </ul>
             </div>
           ))}
-          <p className="text-stone-600 text-[15px] md:text-base">
-            Vaši obec tu nevidíte? Napište, kde bydlíte, a hned vám řekneme, jestli dojedeme.
-          </p>
         </div>
+        <p className="mt-6 text-stone-400 text-xs sm:text-sm text-center">
+          Svou obec tu nevidíte? Napište mi, pravděpodobně přijedeme.
+        </p>
       </div>
 
       {/* ── FAQ ── */}
       <div className="bg-[#f0ebe0] border-y border-stone-200">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 md:px-8 py-14 sm:py-16 md:py-24">
-          <div className="mb-10 md:mb-14">
-            <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight">Na co se ptáte</h2>
+          <div className="mb-10 md:mb-14" data-reveal>
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Co se lidé ptají</p>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">Nejčastější<br />otázky</h2>
           </div>
           <div className="space-y-2.5 md:space-y-3">
             {faqs.map((item, idx) => {
               const isOpen = openFaq === idx;
               return (
-                <div key={idx}>
+                <div key={idx} data-reveal style={{ transitionDelay: `${idx * 45}ms` }}>
                 <div className={`rounded-xl border bg-white transition-colors duration-200 ${isOpen ? "border-amber-300" : "border-stone-200 hover:border-stone-300"}`}>
                   <button
                     type="button"
@@ -736,36 +682,78 @@ export default function Home() {
         </div>
       </div>
 
+      {/* ── PROČ MY ── */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-20 md:py-28">
+        <div className="mb-10 md:mb-14" data-reveal>
+          <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Proč my dva</p>
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight">Co od nás<br />čekat</h2>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-5">
+          {[
+            { t: `${FATHER_YEARS} let zkušeností v rodině`, s: "Otec dělá žaluzie od roku 1992, já se u něj učím od roku 2018. Víme, jak se co montuje." },
+            { t: "Jezdíme osobně", s: "Žádní brigádníci ani subdodavatelé. Na zakázku přijedeme my dva." },
+            { t: "Opravíme, co jde", s: "Když se stará žaluzie nebo roleta dá opravit, opravím ji. Nové vám cpát nebudu." },
+          ].map((r, idx) => (
+            <div key={idx} data-reveal style={{ transitionDelay: `${idx * 70}ms` }}
+              className="bg-white rounded-xl border border-stone-200 p-5 md:p-6">
+              <h3 className="font-bold text-base md:text-lg text-stone-900 mb-2">{r.t}</h3>
+              <p className="text-stone-500 text-sm md:text-base leading-relaxed">{r.s}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* ── KONTAKT ── */}
       <div id="kontakt" className="bg-[#f0ebe0] border-y border-stone-200 scroll-mt-16 md:scroll-mt-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-14 sm:py-16 md:py-24 grid grid-cols-1 lg:grid-cols-2 gap-8 md:gap-16">
-          <div>
-            <h2 className="font-serif text-3xl sm:text-4xl md:text-5xl font-semibold leading-tight mb-8">Zavolejte nebo napište</h2>
-            <dl className="space-y-4">
-              <div>
-                <dt className="text-sm text-stone-600">Telefon</dt>
-                <dd><a href="tel:+420776385776" className="font-serif text-3xl font-semibold text-stone-900 hover:text-amber-700 transition-colors">776 385 776</a></dd>
+          <div data-reveal>
+            <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Kontakt</p>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black leading-tight mb-8">Napište mi<br />nebo zavolejte</h2>
+            <div className="space-y-5">
+              <a href="tel:+420776385776" className="flex items-center gap-4 group">
+                <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center shrink-0 group-hover:bg-amber-200 transition-colors">
+                  <svg className="w-5 h-5 text-amber-700" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/></svg>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-400 uppercase tracking-wider">Telefon</p>
+                  <p className="font-bold text-lg text-stone-900 group-hover:text-amber-700 transition-colors">776 385 776</p>
+                </div>
+              </a>
+              <a href="mailto:jankanka6@seznam.cz" className="flex items-center gap-4 group">
+                <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center shrink-0 group-hover:bg-amber-200 transition-colors">
+                  <svg className="w-5 h-5 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-400 uppercase tracking-wider">E-mail</p>
+                  <p className="font-bold text-base text-stone-900 group-hover:text-amber-700 transition-colors break-all">jankanka6@seznam.cz</p>
+                </div>
+              </a>
+              <div className="flex items-center gap-4">
+                <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-400 uppercase tracking-wider">Sídlo</p>
+                  <p className="font-bold text-base text-stone-900">Kosmonosy, 293 06</p>
+                </div>
               </div>
-              <div>
-                <dt className="text-sm text-stone-600">E-mail</dt>
-                <dd><a href="mailto:jankanka6@seznam.cz" className="text-lg text-stone-900 hover:text-amber-700 transition-colors break-all">jankanka6@seznam.cz</a></dd>
+              <div className="flex items-center gap-4">
+                <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-400 uppercase tracking-wider">Pracovní doba</p>
+                  <p className="font-bold text-base text-stone-900">Po–Ne, 9:00–19:00</p>
+                </div>
               </div>
-              <div>
-                <dt className="text-sm text-stone-600">Kde nás najdete</dt>
-                <dd className="text-lg text-stone-900">Kosmonosy, 293 06</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-stone-600">Kdy nás zastihnete</dt>
-                <dd className="text-lg text-stone-900">Každý den 9:00 až 19:00</dd>
-              </div>
-            </dl>
+            </div>
             <button onClick={openModal} className="btn-primary mt-8">
-              Zjistit cenu zdarma
+              Nezávazná poptávka
             </button>
           </div>
 
           {/* MAPA */}
-          <div className="rounded-xl overflow-hidden border border-stone-200 h-[280px] sm:h-[340px] lg:h-auto min-h-[320px]">
+          <div data-reveal className="rounded-xl overflow-hidden border border-stone-200 h-[280px] sm:h-[340px] lg:h-auto min-h-[320px]">
             {mapsAllowed ? (
               <iframe
                 src="https://www.google.com/maps?q=Kosmonosy+293+06&hl=cs&z=13&output=embed"
@@ -775,17 +763,17 @@ export default function Home() {
                 allowFullScreen
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
-                title="Kaňka stínění — Kosmonosy"
+                title="Kaňka žaluzie — Kosmonosy"
               />
             ) : (
               <div className="w-full h-full bg-stone-100 flex flex-col items-center justify-center text-center p-6 gap-3">
                 <p className="text-stone-600 text-sm max-w-xs leading-relaxed">
-                  Mapa se zobrazí po souhlasu s cookies — načte se z Google Maps.
+                  Mapu zobrazím po souhlasu s cookies — načte se z Google Maps.
                 </p>
                 <button
                   type="button"
                   onClick={() => setConsent("all")}
-                  className="px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold transition-colors"
+                  className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition-colors"
                 >
                   Povolit a zobrazit mapu
                 </button>
@@ -804,11 +792,12 @@ export default function Home() {
       </div>
 
       {/* ── CTA PRUH ── */}
-      <div className="relative overflow-hidden bg-amber-700">
+      <div className="relative overflow-hidden bg-amber-600">
+        <div aria-hidden className="pointer-events-none absolute -bottom-20 left-1/4 w-[320px] h-[320px] rounded-full bg-white/10 blur-[80px]" />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-10 sm:py-12 md:py-16 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 sm:gap-8">
           <div>
-            <h2 className="font-serif text-2xl md:text-3xl font-semibold text-white">Chcete znát cenu?</h2>
-            <p className="mt-1 text-amber-50 text-sm sm:text-base">Přijedeme zaměřit, nic to nestojí.</p>
+            <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-white">Chcete cenovou nabídku?</h2>
+            <p className="mt-1 text-amber-100 text-sm sm:text-base">Zavolejte nebo napište — zaměření je zdarma.</p>
           </div>
           <div className="flex flex-col md:flex-row gap-3 w-full sm:w-auto shrink-0">
             <a href="tel:+420776385776" className="flex items-center justify-center gap-2 bg-white text-amber-700 hover:bg-amber-50 active:scale-95 transition-all font-bold text-sm sm:text-base px-6 py-3.5 rounded-lg whitespace-nowrap shadow-sm">
@@ -826,16 +815,7 @@ export default function Home() {
       <footer className="bg-stone-900 text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-10 sm:py-12 md:py-16 grid gap-8 sm:grid-cols-2 md:grid-cols-4">
           <div className="sm:col-span-2 md:col-span-1">
-            <div className="flex items-center gap-2.5">
-              <Image
-                src="/logo/kanka-stineni-mark.png"
-                alt="Kaňka stínění"
-                width={40}
-                height={38}
-                className="h-8 w-auto"
-              />
-              <h3 className="text-base md:text-lg font-bold">Kaňka stínění</h3>
-            </div>
+            <h3 className="text-base md:text-lg font-bold">Kaňka žaluzie</h3>
             <p className="text-stone-400 mt-2 text-sm leading-relaxed">Kosmonosy / Mladá Boleslav</p>
           </div>
           <div>
@@ -855,11 +835,11 @@ export default function Home() {
             <p className="text-stone-300 text-sm">Jan Kaňka</p>
             <p className="text-stone-300 text-sm">Kosmonosy, 293 06</p>
             <p className="text-stone-300 text-sm">IČO: 23200928</p>
-            <p className="text-stone-400 text-xs mt-1">Neplátce DPH</p>
+            <p className="text-stone-500 text-xs mt-1">Neplátce DPH</p>
           </div>
         </div>
-        <div className="border-t border-stone-800 py-4 pb-[88px] md:pb-4 flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-5 text-stone-400 text-xs text-center px-4">
-          <span>© {new Date().getFullYear()} Kaňka stínění — Jan Kaňka</span>
+        <div className="border-t border-stone-800 py-4 pb-[88px] md:pb-4 flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-5 text-stone-500 text-xs text-center px-4">
+          <span>© {new Date().getFullYear()} Kaňka žaluzie — Jan Kaňka</span>
           <a href="/ochrana-osobnich-udaju" className="hover:text-stone-300 transition-colors">Zásady ochrany osobních údajů</a>
           <button type="button" onClick={resetConsent} className="hover:text-stone-300 transition-colors">Nastavení cookies</button>
         </div>
@@ -909,7 +889,8 @@ export default function Home() {
             <div className="px-5 py-4 sm:px-7 sm:py-5 md:px-8 md:py-6">
               <div className="flex items-start justify-between mb-5">
                 <div>
-                                    <h2 id="poptavka-title" className="font-serif text-2xl md:text-3xl font-semibold leading-tight">Přijedeme se podívat</h2>
+                  <p className="text-amber-700 text-[10px] sm:text-xs font-semibold uppercase tracking-widest mb-1">Napište mi</p>
+                  <h2 id="poptavka-title" className="text-xl sm:text-2xl md:text-3xl font-black leading-tight">Přijedu se podívat</h2>
                 </div>
                 <button onClick={() => setOpen(false)} aria-label="Zavřít" className="w-8 h-8 flex items-center justify-center text-stone-400 hover:text-stone-900 text-2xl ml-4 shrink-0 mt-0.5">×</button>
               </div>
@@ -917,14 +898,14 @@ export default function Home() {
               {status === "ok" ? (
                 <div className="py-6 text-center">
                   <div className="mx-auto mb-4 w-14 h-14 rounded-full bg-green-100 flex items-center justify-center text-2xl text-green-600">✓</div>
-                  <h3 className="text-xl font-black mb-2">Zpráva odeslána</h3>
-                  <p className="text-stone-500 text-sm mb-6">Ozveme se vám, většinou ještě dnes.</p>
+                  <h3 className="text-xl font-black mb-2">Poptávka odeslána!</h3>
+                  <p className="text-stone-500 text-sm mb-6">Děkuji, ozvu se vám co nejdříve.</p>
                   <button onClick={() => setOpen(false)} className="btn-primary">Zavřít</button>
                 </div>
               ) : (
                 <form onSubmit={odeslat} noValidate>
                   <p className="text-stone-500 text-sm mb-5 leading-relaxed">
-                    Napište jméno a telefon nebo e-mail. Ozveme se co nejdřív a domluvíme zaměření — zdarma, bez závazku.
+                    Napište jméno a telefon nebo e-mail. Ozvu se co nejdřív a domluvíme zaměření — zdarma, bez závazku.
                   </p>
 
                   <div className="space-y-3">
@@ -955,9 +936,9 @@ export default function Home() {
                   )}
 
                   <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                    <p className="text-stone-400 text-xs sm:text-sm">Ozýváme se zpravidla ještě ten den.</p>
+                    <p className="text-stone-400 text-xs sm:text-sm">Ozývám se zpravidla ještě ten den.</p>
                     <button type="submit" disabled={status === "sending"} className="btn-primary disabled:opacity-60 disabled:cursor-not-allowed shrink-0">
-                      {status === "sending" ? "Odesíláme…" : "Odeslat poptávku"}
+                      {status === "sending" ? "Odesílám…" : "Odeslat poptávku"}
                     </button>
                   </div>
                 </form>
@@ -1033,7 +1014,7 @@ export default function Home() {
           Zavolat
         </a>
         <button onClick={openModal} className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-amber-600 active:bg-amber-700 text-white font-bold text-sm">
-          Zjistit cenu zdarma
+          Nezávazná poptávka
         </button>
       </div>
 
@@ -1078,7 +1059,14 @@ export default function Home() {
           from { transform: translateX(100%); }
           to   { transform: translateX(0); }
         }
+        [data-reveal] {
+          opacity: 0;
+          transform: translateY(22px);
+          transition: opacity .65s cubic-bezier(.16,1,.3,1), transform .65s cubic-bezier(.16,1,.3,1);
+        }
+        [data-reveal].reveal-in { opacity: 1; transform: none; }
         @media (prefers-reduced-motion: reduce) {
+          [data-reveal] { opacity: 1; transform: none; transition: none; }
           * { animation-duration: .01ms !important; }
         }
       `}</style>
