@@ -545,6 +545,21 @@ export default function Home() {
         </div>
       </div>
 
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "VideoObject",
+            name: "Montáž 9 rolet den a noc v rodinném domě",
+            description: "Montáž 9 rolet den a noc v rodinném domě v okolí Mladé Boleslavi: od holého okna po hotovou roletu.",
+            thumbnailUrl: "https://kankastineni.cz/realizace/rolety-den-a-noc.jpg",
+            contentUrl: "https://kankastineni.cz/realizace/rolety-den-a-noc.mp4",
+            uploadDate: "2026-12-03",
+            duration: "PT26S",
+          }),
+        }}
+      />
       {/* ── REALIZACE: rolety den a noc ── */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pb-16 sm:pb-20 md:pb-28">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-center">
