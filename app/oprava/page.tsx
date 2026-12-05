@@ -97,6 +97,28 @@ export default function Oprava() {
         </div>
       </section>
 
+      {/* ceník */}
+      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
+        <h2 className="font-serif text-3xl font-semibold sm:text-4xl">Ceník oprav</h2>
+        <p className="mt-3 max-w-2xl text-stone-700">Orientační ceny. Konečnou částku Vám řekneme předem, ještě než se do čehokoli pustíme.</p>
+        <ul className="mt-8 grid gap-4 sm:grid-cols-2">
+          {[
+            ["Oprava páru strun na žaluzii", "300 Kč"],
+            ["Montáž nebo demontáž žaluzie", "300–400 Kč"],
+            ["Montáž rolety (podle velikosti a typu)", "400–500 Kč"],
+            ["Montáž sítě nebo plisé", "300–400 Kč"],
+          ].map(([t, c]) => (
+            <li key={t} className="flex items-center justify-between gap-4 rounded-xl border border-stone-200 bg-white px-5 py-5 shadow-[0_2px_10px_rgba(28,25,23,0.05)]">
+              <span className="text-[17px] font-medium text-stone-800">{t}</span>
+              <span className="shrink-0 font-serif text-2xl font-semibold text-amber-700">{c}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-8">
+          <a href="#poptavka" data-umami-event="oprava-cenik-poptavka" className={btn}>Chci opravu</a>
+        </div>
+      </section>
+
       {/* skutečná oprava */}
       <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
         <h2 className="font-serif text-3xl font-semibold sm:text-4xl">Takhle vypadá oprava u nás</h2>
