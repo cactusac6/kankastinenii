@@ -551,7 +551,7 @@ export default function Home() {
           <div data-reveal>
             <p className="text-amber-700 text-xs sm:text-sm font-semibold uppercase tracking-widest mb-3">Ukázka práce</p>
             <h2 className="text-2xl sm:text-4xl md:text-5xl font-black leading-tight">
-              Rolety den a noc —<br className="hidden sm:block" /> rodinný dům
+              Montáž 9 rolet den a noc —<br className="hidden sm:block" /> rodinný dům
             </h2>
             <p className="mt-4 text-stone-500 text-sm sm:text-base md:text-lg max-w-xl leading-relaxed">
               Změřit, namontovat, seřídit. Od holého okna po hotovou roletu, která v průběhu dne reguluje světlo i soukromí.
@@ -564,7 +564,7 @@ export default function Home() {
               controls
               playsInline
               preload="none"
-              aria-label="Montáž rolet den a noc v rodinném domě"
+              aria-label="Montáž 9 rolet den a noc v rodinném domě"
               className="w-full aspect-[9/16] object-cover"
             />
           </div>
