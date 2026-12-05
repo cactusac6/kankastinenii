@@ -1001,6 +1001,10 @@ export default function Home() {
                       {status === "sending" ? "Odesíláme…" : "Odeslat poptávku"}
                     </button>
                   </div>
+                  <p className="mt-4 text-stone-400 text-xs leading-relaxed">
+                    Odesláním souhlasíte se zpracováním údajů pouze pro vyřízení poptávky.{" "}
+                    <a href="/ochrana-osobnich-udaju" className="underline hover:text-stone-600">Zásady ochrany osobních údajů</a>.
+                  </p>
                 </form>
               )}
             </div>
